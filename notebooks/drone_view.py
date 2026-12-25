@@ -10,6 +10,8 @@ How to use it in your own loop:
     show()                        # after the loop
 
 draw_drone(t, h, thrust) also turns the propellers while there is thrust.
+draw_drone(t, h, thrust, measured_h=measured_h) also draws measured_h into the
+plot. This works with any name, so you can compare as many values as you like.
 show(goal=1) also marks the height that the drone should reach.
 
 Needs: pip install "rerun-sdk[notebook]"
@@ -35,14 +37,20 @@ with contextlib.redirect_stdout(io.StringIO()):  # hides the start messages
 MODEL = np.load(Path(__file__).with_name("drone_model.npz"))
 PROPELLER_TURNS = 4  # per second, much slower than in reality so that you can see it
 
+EXTRA_COLORS = [[255, 140, 0], [220, 60, 140], [150, 110, 230], [0, 170, 170]]
+
 _flight = []  # one (time, height, thrust) for every step of the current flight
+_extras = {}  # name -> [(time, value), ...] for further lines in the plot
 
 
-def draw_drone(t, h, thrust=0):
-    """Remember where the drone is at time t."""
+def draw_drone(t, h, thrust=0, **extras):
+    """Remember where the drone is at time t, and any further values for the plot."""
     if _flight and t <= _flight[-1][0]:
         _flight.clear()  # the time starts again, so this is a new flight
+        _extras.clear()
     _flight.append((float(t), float(h), float(thrust)))
+    for name, value in extras.items():
+        _extras.setdefault(name, []).append((float(t), float(value)))
 
 
 def show(goal=None):
@@ -100,6 +108,12 @@ def _draw_flight(times, heights, thrusts, size, goal):
         rr.send_columns(f"world/drone/model/propeller{i}", time, rr.Transform3D.columns(
             translation=np.tile(MODEL["prop_pos"][i], (len(times), 1)),
             quaternion=np.column_stack([zero, zero, np.sin(half), np.cos(half)])))
+    for i, (name, points) in enumerate(_extras.items()):
+        extra_times, values = np.array(points).T
+        path = f"height/_{name}"  # the _ puts these lines behind the line of the drone
+        rr.log(path, rr.SeriesLines(colors=[EXTRA_COLORS[i % len(EXTRA_COLORS)]], names=[name], widths=[1]),
+               static=True)
+        rr.send_columns(path, [rr.TimeColumn("time", duration=extra_times)], rr.Scalars.columns(scalars=values))
     rr.log("height/drone", rr.SeriesLines(colors=[[30, 100, 220]], names=["height in m"], widths=[3]), static=True)
     rr.send_columns("height/drone", time, rr.Scalars.columns(scalars=heights))
     if goal is not None:
